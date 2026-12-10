@@ -5,17 +5,14 @@ import './index.css'
 import App from './App.jsx'
 import { MenuProvider } from './context/MenuContext'
 import { CartProvider } from './context/CartContext'
-import { OrdersProvider } from './context/OrdersContext'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <MenuProvider>
-        <OrdersProvider>
-          <CartProvider>
-            <App />
-          </CartProvider>
-        </OrdersProvider>
+        <CartProvider>
+          <App />
+        </CartProvider>
       </MenuProvider>
     </BrowserRouter>
   </StrictMode>,

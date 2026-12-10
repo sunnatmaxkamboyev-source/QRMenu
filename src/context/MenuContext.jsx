@@ -1,72 +1,73 @@
-import { createContext, useContext, useEffect, useState } from 'react'
-import { items as defaultItems } from '../data/menu'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { api, imageUrl } from '../api'
 
 const MenuContext = createContext(null)
-const ITEMS_KEY = 'menu-items'
-const CATS_KEY = 'menu-categories'
 
 const ALL = { id: 'all', name: 'Hammasi' }
+const REFRESH_MS = 60000
 
-const defaultCategories = [
-  { id: 'taomlar', name: 'Taomlar' },
-  { id: 'kabob', name: 'Kabob' },
-  { id: 'salat', name: 'Salatlar' },
-  { id: 'desert', name: 'Desertlar' },
-  { id: 'ichimliklar', name: 'Ichimliklar' },
-  { id: 'salqin', name: 'Salqin ichimliklar' },
-]
+// Serverdan kelgan _id ni id ga o'zgartiramiz, shunda komponentlar o'zgarmaydi
+const normCategory = (c) => ({ id: c._id, name: c.name })
 
-function load(key, fallback) {
-  try {
-    const saved = localStorage.getItem(key)
-    return saved ? JSON.parse(saved) : fallback
-  } catch {
-    return fallback
-  }
-}
-
-function save(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    // xotira to'lgan bo'lsa ham sayt ishlayveradi
-  }
-}
+const normItem = (i) => ({
+  id: i._id,
+  name: i.name,
+  category: i.category,
+  price: i.price,
+  desc: i.desc || '',
+  image: imageUrl(i.image), // ko'rsatish uchun to'liq manzil
+  imagePath: i.image || '', // serverga yuborish uchun asl manzil
+})
 
 export function MenuProvider({ children }) {
-  const [items, setItems] = useState(() => load(ITEMS_KEY, defaultItems))
-  const [cats, setCats] = useState(() => load(CATS_KEY, defaultCategories))
+  const [cats, setCats] = useState([])
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  useEffect(() => save(ITEMS_KEY, items), [items])
-  useEffect(() => save(CATS_KEY, cats), [cats])
-
-  // Boshqa oynada (masalan admin) o'zgarsa, shu yerda ham yangilanadi
-  useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === ITEMS_KEY) setItems(load(ITEMS_KEY, defaultItems))
-      if (e.key === CATS_KEY) setCats(load(CATS_KEY, defaultCategories))
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
+    try {
+      const [c, i] = await Promise.all([api.get('/api/categories'), api.get('/api/items')])
+      setCats(c.map(normCategory))
+      setItems(i.map(normItem))
+      setError('')
+    } catch (err) {
+      // Orqa fonda yangilash xato bersa, eski ma'lumot ko'rinib turaveradi
+      if (!silent) setError(err.message)
+    } finally {
+      if (!silent) setLoading(false)
     }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  const addItem = (item) => setItems((prev) => [...prev, { ...item, id: Date.now() }])
+  useEffect(() => {
+    load()
+    const timer = setInterval(() => load({ silent: true }), REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [load])
 
-  const updateItem = (id, data) =>
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...data } : i)))
+  // Serverga yozgandan keyin ro'yxatni yangilab olamiz
+  const run = async (fn) => {
+    const result = await fn()
+    await load({ silent: true })
+    return result
+  }
 
-  const deleteItem = (id) => setItems((prev) => prev.filter((i) => i.id !== id))
+  const addItem = (data) => run(() => api.post('/api/items', data, { auth: true }))
+  const updateItem = (id, data) => run(() => api.put(`/api/items/${id}`, data, { auth: true }))
+  const deleteItem = (id) => run(() => api.delete(`/api/items/${id}`, { auth: true }))
 
-  const addCategory = (name) =>
-    setCats((prev) => [...prev, { id: 'c' + Date.now(), name }])
-
-  const deleteCategory = (id) => setCats((prev) => prev.filter((c) => c.id !== id))
+  const addCategory = (name) => run(() => api.post('/api/categories', { name }, { auth: true }))
+  const deleteCategory = (id) => run(() => api.delete(`/api/categories/${id}`, { auth: true }))
 
   return (
     <MenuContext.Provider
       value={{
         categories: [ALL, ...cats],
         items,
+        loading,
+        error,
+        reload: () => load(),
         addItem,
         updateItem,
         deleteItem,

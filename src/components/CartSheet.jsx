@@ -1,31 +1,44 @@
+import { useState } from 'react'
 import { X, Plus, Minus, Trash2, ShoppingBag, Armchair } from 'lucide-react'
 import { useCart } from '../context/CartContext'
-import { useOrders } from '../context/OrdersContext'
+import { createOrder } from '../orders'
 
 export default function CartSheet({ open, onClose, table, onOrdered }) {
   const { cart, addToCart, decrease, removeFromCart, clearCart, totalPrice } = useCart()
-  const { placeOrder } = useOrders()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
   if (!open) return null
 
-  const handleSubmit = () => {
-    const order = placeOrder({
-      table,
-      items: cart.map((i) => ({ name: i.name, price: i.price, qty: i.qty })),
-      total: totalPrice,
-    })
-    clearCart()
-    onOrdered(order.id)
+  const handleClose = () => {
+    setError('')
+    onClose()
+  }
+
+  const handleSubmit = async () => {
+    if (busy) return
+
+    setBusy(true)
+    setError('')
+    try {
+      const order = await createOrder(table, cart)
+      clearCart()
+      onOrdered(order.id)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={handleClose} />
 
       <div className="relative bg-card border border-line w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[85vh] flex flex-col shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b border-line">
           <h2 className="font-display text-xl text-cream">Savat</h2>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-card2">
+          <button onClick={handleClose} className="p-2 rounded-full hover:bg-card2">
             <X className="w-5 h-5 text-mute" />
           </button>
         </div>
@@ -93,11 +106,14 @@ export default function CartSheet({ open, onClose, table, onOrdered }) {
               </span>
             </div>
 
+            {error && <p className="text-sm text-red-400">{error}</p>}
+
             <button
               onClick={handleSubmit}
-              className="w-full bg-gold text-ink py-3.5 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition"
+              disabled={busy}
+              className="w-full bg-gold text-ink py-3.5 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition disabled:opacity-60"
             >
-              Buyurtma berish
+              {busy ? 'Yuborilmoqda...' : 'Buyurtma berish'}
             </button>
           </div>
         )}

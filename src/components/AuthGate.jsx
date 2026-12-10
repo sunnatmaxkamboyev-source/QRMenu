@@ -1,45 +1,70 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Lock, User, Eye, EyeOff, ArrowLeft } from 'lucide-react'
+import { api, getRole, getToken, saveAuth, clearAuth } from '../api'
 
-const ROLE_KEY = 'staff-role'
-
-export default function AuthGate({ role, title, Icon, credentials, children }) {
-  const [loggedIn, setLoggedIn] = useState(() => {
-    try {
-      return localStorage.getItem(ROLE_KEY) === role
-    } catch {
-      return false
-    }
-  })
+export default function AuthGate({ role, title, Icon, children }) {
+  const [loggedIn, setLoggedIn] = useState(() => !!getToken() && getRole() === role)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  // Token hali yaroqlimi, serverdan tekshiramiz
+  useEffect(() => {
+    if (!loggedIn) return
+    api
+      .get('/api/auth/me', { auth: true })
+      .then((data) => {
+        if (data.user.role !== role) {
+          clearAuth()
+          setLoggedIn(false)
+        }
+      })
+      .catch(() => {
+        // 401 bo'lsa api.js o'zi tizimdan chiqaradi, tarmoq xatosida davom etamiz
+      })
+  }, [loggedIn, role])
+
+  // Token muddati tugasa kirish oynasiga qaytamiz
+  useEffect(() => {
+    const onExpired = () => setLoggedIn(false)
+    window.addEventListener('auth:expired', onExpired)
+    return () => window.removeEventListener('auth:expired', onExpired)
+  }, [])
 
   const logout = () => {
-    try {
-      if (localStorage.getItem(ROLE_KEY) === role) localStorage.removeItem(ROLE_KEY)
-    } catch {
-      // ignore
-    }
+    clearAuth()
     setPassword('')
     setLoggedIn(false)
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (username === credentials.username && password === credentials.password) {
-      try {
-        // Bitta brauzerda bir vaqtda faqat bitta rol: oldingisi o'zi almashadi
-        localStorage.setItem(ROLE_KEY, role)
-      } catch {
-        // ignore
+    if (loading) return
+
+    setError('')
+    setLoading(true)
+
+    try {
+      const data = await api.post('/api/auth/login', {
+        username: username.trim(),
+        password,
+      })
+
+      if (data.user.role !== role) {
+        setError("Bu login ushbu panel uchun emas")
+        return
       }
-      setError('')
+
+      saveAuth(data.token, data.user.role)
+      setPassword('')
       setLoggedIn(true)
-    } else {
-      setError("Login yoki parol noto'g'ri")
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -98,9 +123,10 @@ export default function AuthGate({ role, title, Icon, credentials, children }) {
 
         <button
           type="submit"
-          className="w-full bg-gold text-ink py-3 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition"
+          disabled={loading}
+          className="w-full bg-gold text-ink py-3 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition disabled:opacity-60"
         >
-          Kirish
+          {loading ? 'Kirilmoqda...' : 'Kirish'}
         </button>
 
         <Link

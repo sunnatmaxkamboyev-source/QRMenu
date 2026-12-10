@@ -41,8 +41,7 @@ export default function Menu() {
 
   const [lastOrderId, setLastOrderId] = useState(() => {
     try {
-      const saved = sessionStorage.getItem('lastOrderId')
-      return saved ? Number(saved) : null
+      return sessionStorage.getItem('lastOrderId') || null
     } catch {
       return null
     }
@@ -59,13 +58,13 @@ export default function Menu() {
 
   useEffect(() => {
     try {
-      if (lastOrderId) sessionStorage.setItem('lastOrderId', String(lastOrderId))
+      if (lastOrderId) sessionStorage.setItem('lastOrderId', lastOrderId)
     } catch {
       // ignore
     }
   }, [lastOrderId])
 
-  const { categories, items } = useMenu()
+  const { categories, items, loading, error, reload } = useMenu()
   const { addToCart, totalCount, totalPrice } = useCart()
   const [active, setActive] = useState('all')
   const [cartOpen, setCartOpen] = useState(false)
@@ -171,51 +170,82 @@ export default function Menu() {
 
       {/* Taomlar */}
       <main className="max-w-5xl mx-auto p-4 pb-32 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {shown.length === 0 && (
+        {/* Yuklanmoqda */}
+        {loading &&
+          Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={i}
+              className="bg-card border border-line rounded-2xl overflow-hidden animate-pulse"
+            >
+              <div className="aspect-[4/3] bg-card2" />
+              <div className="p-4 space-y-3">
+                <div className="h-5 w-2/3 bg-card2 rounded" />
+                <div className="h-4 w-full bg-card2 rounded" />
+                <div className="h-6 w-1/3 bg-card2 rounded" />
+              </div>
+            </div>
+          ))}
+
+        {/* Xato */}
+        {!loading && error && (
+          <div className="col-span-full text-center py-20 space-y-4">
+            <p className="text-red-300">{error}</p>
+            <button
+              onClick={reload}
+              className="bg-gold text-ink px-6 py-3 rounded-xl font-semibold hover:bg-gold-soft transition"
+            >
+              Qayta urinish
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && shown.length === 0 && (
           <p className="col-span-full text-center text-mute py-20">Bu bo'limda taom yo'q</p>
         )}
 
-        {shown.map((item) => (
-          <article
-            key={item.id}
-            className="group bg-card border border-line rounded-2xl overflow-hidden flex flex-col hover:border-gold/50 transition"
-          >
-            <div className="relative aspect-[4/3] overflow-hidden bg-card2">
-              {item.image ? (
-                <img
-                  src={item.image}
-                  alt={item.name}
-                  loading="lazy"
-                  className="w-full h-full object-cover transition duration-500 group-hover:scale-105"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <UtensilsCrossed className="w-10 h-10 text-line" />
-                </div>
-              )}
-              <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-card to-transparent" />
-            </div>
-
-            <div className="p-4 flex flex-col flex-1">
-              <h2 className="font-display text-xl text-cream">{item.name}</h2>
-              <p className="text-sm text-mute mt-1 flex-1 line-clamp-2">{item.desc}</p>
-
-              <div className="mt-4 flex items-center justify-between">
-                <p className="text-gold-soft font-semibold text-lg">
-                  {item.price.toLocaleString('uz-UZ')}{' '}
-                  <span className="text-xs text-mute font-normal">so'm</span>
-                </p>
-                <button
-                  onClick={() => addToCart(item)}
-                  aria-label={`${item.name} ni savatga qo'shish`}
-                  className="w-10 h-10 rounded-full bg-gold text-ink flex items-center justify-center hover:bg-gold-soft active:scale-90 transition"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
+        {!loading &&
+          !error &&
+          shown.map((item) => (
+            <article
+              key={item.id}
+              className="group bg-card border border-line rounded-2xl overflow-hidden flex flex-col hover:border-gold/50 transition"
+            >
+              <div className="relative aspect-[4/3] overflow-hidden bg-card2">
+                {item.image ? (
+                  <img
+                    src={item.image}
+                    alt={item.name}
+                    loading="lazy"
+                    className="w-full h-full object-cover transition duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <UtensilsCrossed className="w-10 h-10 text-line" />
+                  </div>
+                )}
+                <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-card to-transparent" />
               </div>
-            </div>
-          </article>
-        ))}
+
+              <div className="p-4 flex flex-col flex-1">
+                <h2 className="font-display text-xl text-cream">{item.name}</h2>
+                <p className="text-sm text-mute mt-1 flex-1 line-clamp-2">{item.desc}</p>
+
+                <div className="mt-4 flex items-center justify-between">
+                  <p className="text-gold-soft font-semibold text-lg">
+                    {item.price.toLocaleString('uz-UZ')}{' '}
+                    <span className="text-xs text-mute font-normal">so'm</span>
+                  </p>
+                  <button
+                    onClick={() => addToCart(item)}
+                    aria-label={`${item.name} ni savatga qo'shish`}
+                    className="w-10 h-10 rounded-full bg-gold text-ink flex items-center justify-center hover:bg-gold-soft active:scale-90 transition"
+                  >
+                    <Plus className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
       </main>
 
       {/* Pastdagi savat paneli */}

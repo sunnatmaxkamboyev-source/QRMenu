@@ -1,6 +1,10 @@
+import { useEffect, useState } from 'react'
 import { X, Clock, ChefHat, CheckCircle2, Armchair, XCircle } from 'lucide-react'
-import { useOrders } from '../context/OrdersContext'
+import { fetchOrder } from '../orders'
 import { CAFE_NAME } from '../data/config'
+
+const POLL_MS = 5000
+const FINAL_STATUSES = ['topshirildi', 'bekor']
 
 const STATUS = {
   yangi: {
@@ -36,12 +40,46 @@ const STATUS = {
 }
 
 export default function ReceiptSheet({ open, onClose, orderId }) {
-  const { orders } = useOrders()
+  const [order, setOrder] = useState(null)
+  const [problem, setProblem] = useState('') // '' | 'notfound' | 'error'
+
+  // Chek ochiq turganda holatni har 5 soniyada serverdan olib turamiz
+  useEffect(() => {
+    if (!open || !orderId) return
+
+    let stopped = false
+    let timer
+
+    const tick = async () => {
+      try {
+        const o = await fetchOrder(orderId)
+        if (stopped) return
+        setOrder(o)
+        setProblem('')
+        if (FINAL_STATUSES.includes(o.status)) return // yakuniy holat, to'xtaymiz
+      } catch (err) {
+        if (stopped) return
+        if (err.status === 404 || err.status === 400) {
+          setProblem('notfound')
+          return
+        }
+        setProblem('error')
+      }
+      timer = setTimeout(tick, POLL_MS)
+    }
+
+    tick()
+
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [open, orderId])
 
   if (!open) return null
 
-  const order = orders.find((o) => o.id === orderId)
-  const status = order ? STATUS[order.status] || STATUS.yangi : null
+  const current = order && order.id === orderId ? order : null
+  const status = current ? STATUS[current.status] || STATUS.yangi : null
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -55,22 +93,30 @@ export default function ReceiptSheet({ open, onClose, orderId }) {
           </button>
         </div>
 
-        {!order ? (
+        {problem === 'notfound' && (
           <p className="p-8 text-center text-mute">Buyurtma topilmadi</p>
-        ) : (
+        )}
+
+        {!current && problem !== 'notfound' && (
+          <p className="p-8 text-center text-mute">
+            {problem === 'error' ? "Serverga ulanib bo'lmadi, qayta urinilmoqda..." : 'Yuklanmoqda...'}
+          </p>
+        )}
+
+        {current && problem !== 'notfound' && (
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
             {/* Raqam */}
             <div className="text-center">
               <p className="text-[11px] tracking-[0.3em] uppercase text-gold">{CAFE_NAME}</p>
               <p className="text-sm text-mute mt-3">Buyurtma raqami</p>
-              <p className="font-display text-5xl text-gold-soft">#{order.number}</p>
+              <p className="font-display text-5xl text-gold-soft">#{current.number}</p>
               <div className="mt-3 flex items-center justify-center gap-4 text-sm text-mute">
                 <span className="flex items-center gap-1">
                   <Armchair className="w-4 h-4" />
-                  Stol {order.table}
+                  Stol {current.table}
                 </span>
                 <span>
-                  {new Date(order.createdAt).toLocaleTimeString('en-GB', {
+                  {new Date(current.createdAt).toLocaleTimeString('en-GB', {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
@@ -87,9 +133,15 @@ export default function ReceiptSheet({ open, onClose, orderId }) {
               </div>
             </div>
 
+            {problem === 'error' && (
+              <p className="text-xs text-red-300 text-center">
+                Yangilanmayapti: serverga ulanib bo'lmadi. Qayta urinilmoqda...
+              </p>
+            )}
+
             {/* Taomlar */}
             <div className="border-t border-dashed border-line pt-4 space-y-2">
-              {order.items.map((it, idx) => (
+              {current.items.map((it, idx) => (
                 <div key={idx} className="flex justify-between text-sm">
                   <span className="text-cream">
                     {it.name} <span className="text-mute">x{it.qty}</span>
@@ -102,13 +154,14 @@ export default function ReceiptSheet({ open, onClose, orderId }) {
               <div className="flex justify-between items-baseline pt-3 border-t border-dashed border-line">
                 <span className="text-mute">Jami</span>
                 <span className="font-display text-xl text-gold-soft">
-                  {order.total.toLocaleString('uz-UZ')} so'm
+                  {current.total.toLocaleString('uz-UZ')} so'm
                 </span>
               </div>
             </div>
 
             <p className="text-xs text-mute text-center">
               Ofitsiant kelganda buyurtma raqamini ayting yoki shu chekni ko'rsating
+              {!FINAL_STATUSES.includes(current.status) && '. Holat avtomatik yangilanadi'}
             </p>
           </div>
         )}

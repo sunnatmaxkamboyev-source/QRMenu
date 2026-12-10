@@ -6,25 +6,38 @@ export default function CategoriesSheet({ open, onClose }) {
   const { categories, items, addCategory, deleteCategory } = useMenu()
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
   if (!open) return null
 
   const list = categories.filter((c) => c.id !== 'all')
   const countOf = (id) => items.filter((i) => i.category === id).length
 
-  const handleAdd = (e) => {
+  const handleAdd = async (e) => {
     e.preventDefault()
+    if (busy) return
+
     const n = name.trim()
     if (!n) return setError('Kategoriya nomini kiriting')
     if (list.some((c) => c.name.toLowerCase() === n.toLowerCase())) {
       return setError('Bunday kategoriya allaqachon bor')
     }
-    addCategory(n)
-    setName('')
-    setError('')
+
+    setBusy(true)
+    try {
+      await addCategory(n)
+      setName('')
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const handleDelete = (c) => {
+  const handleDelete = async (c) => {
+    if (busy) return
+
     const count = countOf(c.id)
     if (count > 0) {
       setError(
@@ -32,9 +45,16 @@ export default function CategoriesSheet({ open, onClose }) {
       )
       return
     }
-    if (window.confirm(`"${c.name}" kategoriyasini o'chirasizmi?`)) {
-      deleteCategory(c.id)
+    if (!window.confirm(`"${c.name}" kategoriyasini o'chirasizmi?`)) return
+
+    setBusy(true)
+    try {
+      await deleteCategory(c.id)
       setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -65,7 +85,8 @@ export default function CategoriesSheet({ open, onClose }) {
           />
           <button
             type="submit"
-            className="bg-gold text-ink px-4 rounded-xl flex items-center gap-1 font-semibold hover:bg-gold-soft transition"
+            disabled={busy}
+            className="bg-gold text-ink px-4 rounded-xl flex items-center gap-1 font-semibold hover:bg-gold-soft transition disabled:opacity-60"
           >
             <Plus className="w-4 h-4" />
             Qo'shish
@@ -85,7 +106,7 @@ export default function CategoriesSheet({ open, onClose }) {
                 <p className="font-semibold text-cream">{c.name}</p>
                 <p className="text-xs text-mute">{countOf(c.id)} ta taom</p>
               </div>
-              <button onClick={() => handleDelete(c)} className="p-2">
+              <button onClick={() => handleDelete(c)} disabled={busy} className="p-2">
                 <Trash2 className="w-5 h-5 text-red-400" />
               </button>
             </div>

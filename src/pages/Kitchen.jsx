@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChefHat, LogOut, Home, Armchair, Clock } from 'lucide-react'
-import { useOrders } from '../context/OrdersContext'
-import { KITCHEN_LOGIN } from '../data/config'
+import { ChefHat, LogOut, Home, Armchair, Clock, WifiOff, X } from 'lucide-react'
+import { fetchKitchenOrders, setOrderStatus } from '../orders'
 import AuthGate from '../components/AuthGate'
+
+const POLL_MS = 5000
 
 function beep() {
   try {
@@ -36,12 +37,34 @@ const TABS = [
 ]
 
 function Panel({ onLogout }) {
-  const { orders, updateStatus } = useOrders()
+  const [orders, setOrders] = useState([])
+  const [loaded, setLoaded] = useState(false)
+  const [connError, setConnError] = useState('')
+  const [busyId, setBusyId] = useState(null)
+  const [notice, setNotice] = useState('')
   const [tab, setTab] = useState('yangi')
   const [now, setNow] = useState(Date.now())
 
-  const newCount = orders.filter((o) => o.status === 'yangi').length
-  const prevNew = useRef(newCount)
+  const seen = useRef(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await fetchKitchenOrders()
+      setOrders(list)
+      setConnError('')
+      setLoaded(true)
+    } catch (err) {
+      // 401 bo'lsa api.js o'zi tizimdan chiqaradi
+      if (err.status !== 401) setConnError(err.message)
+    }
+  }, [])
+
+  // Buyurtmalarni har 5 soniyada serverdan olib turish
+  useEffect(() => {
+    refresh()
+    const t = setInterval(refresh, POLL_MS)
+    return () => clearInterval(t)
+  }, [refresh])
 
   // Vaqtni yangilab turish
   useEffect(() => {
@@ -49,11 +72,36 @@ function Panel({ onLogout }) {
     return () => clearInterval(t)
   }, [])
 
-  // Yangi buyurtma kelsa ovoz chiqarish
+  // Yangi buyurtma kelsa ovoz chiqarish (birinchi yuklanishda chiqarmaymiz)
   useEffect(() => {
-    if (newCount > prevNew.current) beep()
-    prevNew.current = newCount
-  }, [newCount])
+    if (!loaded) return
+    if (seen.current) {
+      const hasNew = orders.some((o) => o.status === 'yangi' && !seen.current.has(o.id))
+      if (hasNew) beep()
+    }
+    seen.current = new Set(orders.map((o) => o.id))
+  }, [orders, loaded])
+
+  const changeStatus = async (id, status) => {
+    if (busyId) return
+
+    if (status === 'bekor' && !window.confirm('Buyurtmani bekor qilasizmi?')) return
+
+    setBusyId(id)
+    setNotice('')
+    try {
+      await setOrderStatus(id, status)
+    } catch (err) {
+      setNotice(
+        err.status === 409
+          ? "Buyurtma holati allaqachon o'zgargan. Ro'yxat yangilandi"
+          : err.message
+      )
+    } finally {
+      await refresh()
+      setBusyId(null)
+    }
+  }
 
   const countOf = (status) => orders.filter((o) => o.status === status).length
 
@@ -97,6 +145,16 @@ function Panel({ onLogout }) {
         </div>
       </header>
 
+      {/* Server bilan aloqa uzilsa, buyurtma o'tkazib yuborilmasligi uchun ogohlantiramiz */}
+      {connError && (
+        <div className="bg-red-500/15 border-b border-red-400/30 text-red-200">
+          <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-2 text-sm font-medium">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            Yangi buyurtmalar kelmayapti: {connError}. Qayta urinilmoqda...
+          </div>
+        </div>
+      )}
+
       <div className="sticky top-0 z-10 bg-ink/90 backdrop-blur border-b border-line">
         <div className="max-w-5xl mx-auto flex gap-2 overflow-x-auto no-scrollbar px-4 py-3">
           {TABS.map((t) => (
@@ -122,8 +180,23 @@ function Panel({ onLogout }) {
         </div>
       </div>
 
+      {notice && (
+        <div className="max-w-5xl mx-auto px-4 pt-4">
+          <div className="flex items-start justify-between gap-3 bg-red-500/10 border border-red-400/30 text-red-300 rounded-xl px-4 py-3 text-sm">
+            <span>{notice}</span>
+            <button onClick={() => setNotice('')} aria-label="Yopish">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-5xl mx-auto p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {shown.length === 0 && (
+        {!loaded && !connError && (
+          <p className="col-span-full text-center text-mute py-20">Yuklanmoqda...</p>
+        )}
+
+        {loaded && shown.length === 0 && (
           <p className="col-span-full text-center text-mute py-20">Buyurtma yo'q</p>
         )}
 
@@ -165,14 +238,16 @@ function Panel({ onLogout }) {
             {o.status === 'yangi' && (
               <div className="flex gap-2">
                 <button
-                  onClick={() => updateStatus(o.id, 'tayyorlanmoqda')}
-                  className="flex-1 bg-gold text-ink py-3 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition"
+                  onClick={() => changeStatus(o.id, 'tayyorlanmoqda')}
+                  disabled={busyId === o.id}
+                  className="flex-1 bg-gold text-ink py-3 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition disabled:opacity-60"
                 >
                   Qabul qilish
                 </button>
                 <button
-                  onClick={() => updateStatus(o.id, 'bekor')}
-                  className="px-4 border border-red-400/50 text-red-300 hover:bg-red-500/10 rounded-xl font-semibold transition"
+                  onClick={() => changeStatus(o.id, 'bekor')}
+                  disabled={busyId === o.id}
+                  className="px-4 border border-red-400/50 text-red-300 hover:bg-red-500/10 rounded-xl font-semibold transition disabled:opacity-60"
                 >
                   Bekor
                 </button>
@@ -181,8 +256,9 @@ function Panel({ onLogout }) {
 
             {o.status === 'tayyorlanmoqda' && (
               <button
-                onClick={() => updateStatus(o.id, 'tayyor')}
-                className="w-full bg-emerald-500 text-ink py-3 rounded-xl font-semibold hover:bg-emerald-400 active:scale-[0.99] transition"
+                onClick={() => changeStatus(o.id, 'tayyor')}
+                disabled={busyId === o.id}
+                className="w-full bg-emerald-500 text-ink py-3 rounded-xl font-semibold hover:bg-emerald-400 active:scale-[0.99] transition disabled:opacity-60"
               >
                 Tayyor
               </button>
@@ -190,8 +266,9 @@ function Panel({ onLogout }) {
 
             {o.status === 'tayyor' && (
               <button
-                onClick={() => updateStatus(o.id, 'topshirildi')}
-                className="w-full bg-sky-400 text-ink py-3 rounded-xl font-semibold hover:bg-sky-300 active:scale-[0.99] transition"
+                onClick={() => changeStatus(o.id, 'topshirildi')}
+                disabled={busyId === o.id}
+                className="w-full bg-sky-400 text-ink py-3 rounded-xl font-semibold hover:bg-sky-300 active:scale-[0.99] transition disabled:opacity-60"
               >
                 Topshirildi
               </button>
@@ -205,12 +282,7 @@ function Panel({ onLogout }) {
 
 export default function Kitchen() {
   return (
-    <AuthGate
-      role="kitchen"
-      title="Oshxona paneli"
-      Icon={ChefHat}
-      credentials={KITCHEN_LOGIN}
-    >
+    <AuthGate role="kitchen" title="Oshxona paneli" Icon={ChefHat}>
       {(logout) => <Panel onLogout={logout} />}
     </AuthGate>
   )

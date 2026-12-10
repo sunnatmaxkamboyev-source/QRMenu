@@ -13,31 +13,11 @@ import {
   UtensilsCrossed,
 } from 'lucide-react'
 import { useMenu } from '../context/MenuContext'
-import { ADMIN_LOGIN } from '../data/config'
+import { api, imageUrl } from '../api'
 import AuthGate from '../components/AuthGate'
 import CategoriesSheet from '../components/CategoriesSheet'
 
-// Rasmni kichraytirib, jpg qilib saqlash
-function fileToDataUrl(file, maxSize = 800) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        const scale = Math.min(1, maxSize / Math.max(img.width, img.height))
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.round(img.width * scale)
-        canvas.height = Math.round(img.height * scale)
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
-        resolve(canvas.toDataURL('image/jpeg', 0.8))
-      }
-      img.onerror = reject
-      img.src = reader.result
-    }
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
-}
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024
 
 const inputClass =
   'mt-1 w-full bg-card2 border border-line text-cream placeholder:text-mute rounded-xl px-4 py-3 outline-none focus:border-gold transition [color-scheme:dark]'
@@ -48,39 +28,61 @@ function ItemForm({ item, categories, onSave, onClose }) {
     category: item?.category || categories[0]?.id || '',
     price: item?.price ?? '',
     desc: item?.desc || '',
-    image: item?.image || '',
+    image: item?.image || '', // ko'rsatish uchun to'liq manzil
+    imagePath: item?.imagePath || '', // serverga yuboriladigan manzil
   })
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
 
   const handleFile = async (e) => {
     const file = e.target.files?.[0]
+    e.target.value = '' // xuddi shu rasmni qayta tanlash mumkin bo'lishi uchun
     if (!file) return
-    setLoading(true)
-    try {
-      const dataUrl = await fileToDataUrl(file)
-      set('image', dataUrl)
-      setError('')
-    } catch {
-      setError("Rasmni o'qib bo'lmadi, boshqa rasm tanlang")
+
+    if (file.size > MAX_IMAGE_SIZE) {
+      setError('Rasm hajmi 5 MB dan oshmasligi kerak')
+      return
     }
-    setLoading(false)
+
+    setUploading(true)
+    setError('')
+    try {
+      const fd = new FormData()
+      fd.append('image', file)
+      const data = await api.post('/api/upload', fd, { auth: true })
+      setForm((prev) => ({ ...prev, image: imageUrl(data.url), imagePath: data.url }))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setUploading(false)
+    }
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (saving || uploading) return
+
     if (!form.name.trim()) return setError('Taom nomini kiriting')
     if (!form.category) return setError("Kategoriya tanlang. Avval kategoriya qo'shing")
     if (!form.price || Number(form.price) <= 0) return setError("Narxni to'g'ri kiriting")
-    onSave({
-      name: form.name.trim(),
-      category: form.category,
-      price: Number(form.price),
-      desc: form.desc.trim(),
-      image: form.image,
-    })
+
+    setSaving(true)
+    setError('')
+    try {
+      await onSave({
+        name: form.name.trim(),
+        category: form.category,
+        price: Number(form.price),
+        desc: form.desc.trim(),
+        image: form.imagePath,
+      })
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
   }
 
   return (
@@ -103,7 +105,7 @@ function ItemForm({ item, categories, onSave, onClose }) {
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Rasm */}
           <div>
-            <label className="text-sm font-medium text-gold-soft">Rasm (jpg)</label>
+            <label className="text-sm font-medium text-gold-soft">Rasm (jpg, png, webp)</label>
             <label className="mt-1 block cursor-pointer">
               {form.image ? (
                 <img
@@ -114,18 +116,20 @@ function ItemForm({ item, categories, onSave, onClose }) {
               ) : (
                 <div className="w-full aspect-[4/3] rounded-2xl border-2 border-dashed border-line bg-card2 flex flex-col items-center justify-center gap-2 text-gold hover:border-gold/60 transition">
                   <ImagePlus className="w-8 h-8" />
-                  <span className="text-sm">{loading ? 'Yuklanmoqda...' : 'Rasm tanlash'}</span>
+                  <span className="text-sm">{uploading ? 'Yuklanmoqda...' : 'Rasm tanlash'}</span>
                 </div>
               )}
               <input
                 type="file"
-                accept="image/jpeg,image/png"
+                accept="image/jpeg,image/png,image/webp"
                 onChange={handleFile}
                 className="hidden"
               />
             </label>
             {form.image && (
-              <p className="text-xs text-mute mt-1">Rasmni almashtirish uchun ustiga bosing</p>
+              <p className="text-xs text-mute mt-1">
+                {uploading ? 'Yuklanmoqda...' : 'Rasmni almashtirish uchun ustiga bosing'}
+              </p>
             )}
           </div>
 
@@ -184,10 +188,10 @@ function ItemForm({ item, categories, onSave, onClose }) {
         <div className="p-4 border-t border-line">
           <button
             type="submit"
-            disabled={loading}
+            disabled={saving || uploading}
             className="w-full bg-gold text-ink py-3 rounded-xl font-semibold hover:bg-gold-soft active:scale-[0.99] transition disabled:opacity-60"
           >
-            Saqlash
+            {saving ? 'Saqlanmoqda...' : 'Saqlash'}
           </button>
         </div>
       </form>
@@ -196,24 +200,33 @@ function ItemForm({ item, categories, onSave, onClose }) {
 }
 
 function Panel({ onLogout }) {
-  const { categories, items, addItem, updateItem, deleteItem } = useMenu()
+  const { categories, items, loading, error: loadError, reload, addItem, updateItem, deleteItem } =
+    useMenu()
   const [editing, setEditing] = useState(null) // null | 'new' | item
   const [filter, setFilter] = useState('all')
   const [catsOpen, setCatsOpen] = useState(false)
+  const [notice, setNotice] = useState('')
 
   const realCategories = categories.filter((c) => c.id !== 'all')
-  const categoryName = (id) => realCategories.find((c) => c.id === id)?.name || id
+  const categoryName = (id) => realCategories.find((c) => c.id === id)?.name || '—'
 
   const shown = filter === 'all' ? items : items.filter((i) => i.category === filter)
 
-  const handleSave = (data) => {
-    if (editing === 'new') addItem(data)
-    else updateItem(editing.id, data)
+  // Xato bo'lsa ItemForm ushlab oladi va ko'rsatadi
+  const handleSave = async (data) => {
+    if (editing === 'new') await addItem(data)
+    else await updateItem(editing.id, data)
     setEditing(null)
   }
 
-  const handleDelete = (item) => {
-    if (window.confirm(`"${item.name}" ni o'chirasizmi?`)) deleteItem(item.id)
+  const handleDelete = async (item) => {
+    if (!window.confirm(`"${item.name}" ni o'chirasizmi?`)) return
+    setNotice('')
+    try {
+      await deleteItem(item.id)
+    } catch (err) {
+      setNotice(err.message)
+    }
   }
 
   return (
@@ -288,57 +301,84 @@ function Panel({ onLogout }) {
         </div>
       </div>
 
+      {notice && (
+        <div className="max-w-5xl mx-auto px-4 pt-4">
+          <div className="flex items-start justify-between gap-3 bg-red-500/10 border border-red-400/30 text-red-300 rounded-xl px-4 py-3 text-sm">
+            <span>{notice}</span>
+            <button onClick={() => setNotice('')} aria-label="Yopish">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-5xl mx-auto p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {shown.length === 0 && (
+        {loading && <p className="col-span-full text-center text-mute py-20">Yuklanmoqda...</p>}
+
+        {!loading && loadError && (
+          <div className="col-span-full text-center py-20 space-y-4">
+            <p className="text-red-300">{loadError}</p>
+            <button
+              onClick={reload}
+              className="bg-gold text-ink px-6 py-3 rounded-xl font-semibold hover:bg-gold-soft transition"
+            >
+              Qayta urinish
+            </button>
+          </div>
+        )}
+
+        {!loading && !loadError && shown.length === 0 && (
           <p className="col-span-full text-center text-mute py-20">Taom yo'q</p>
         )}
 
-        {shown.map((item) => (
-          <div
-            key={item.id}
-            className="bg-card border border-line rounded-2xl overflow-hidden flex flex-col hover:border-gold/40 transition"
-          >
-            <div className="relative aspect-[4/3] overflow-hidden bg-card2">
-              {item.image ? (
-                <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <UtensilsCrossed className="w-10 h-10 text-line" />
-                </div>
-              )}
-              <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-card to-transparent" />
-              <span className="absolute top-3 left-3 text-xs bg-ink/80 backdrop-blur border border-gold/40 text-gold-soft px-3 py-1 rounded-full">
-                {categoryName(item.category)}
-              </span>
-            </div>
+        {!loading &&
+          !loadError &&
+          shown.map((item) => (
+            <div
+              key={item.id}
+              className="bg-card border border-line rounded-2xl overflow-hidden flex flex-col hover:border-gold/40 transition"
+            >
+              <div className="relative aspect-[4/3] overflow-hidden bg-card2">
+                {item.image ? (
+                  <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <UtensilsCrossed className="w-10 h-10 text-line" />
+                  </div>
+                )}
+                <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-card to-transparent" />
+                <span className="absolute top-3 left-3 text-xs bg-ink/80 backdrop-blur border border-gold/40 text-gold-soft px-3 py-1 rounded-full">
+                  {categoryName(item.category)}
+                </span>
+              </div>
 
-            <div className="p-4 flex-1 flex flex-col gap-1">
-              <h2 className="font-display text-xl text-cream">{item.name}</h2>
-              <p className="text-sm text-mute flex-1 line-clamp-2">{item.desc}</p>
-              <p className="text-gold-soft font-semibold text-lg mt-2">
-                {item.price.toLocaleString('uz-UZ')}{' '}
-                <span className="text-xs text-mute font-normal">so'm</span>
-              </p>
-            </div>
+              <div className="p-4 flex-1 flex flex-col gap-1">
+                <h2 className="font-display text-xl text-cream">{item.name}</h2>
+                <p className="text-sm text-mute flex-1 line-clamp-2">{item.desc}</p>
+                <p className="text-gold-soft font-semibold text-lg mt-2">
+                  {item.price.toLocaleString('uz-UZ')}{' '}
+                  <span className="text-xs text-mute font-normal">so'm</span>
+                </p>
+              </div>
 
-            <div className="p-4 pt-0 flex gap-2">
-              <button
-                onClick={() => setEditing(item)}
-                className="flex-1 flex items-center justify-center gap-2 border border-line text-cream hover:border-gold/60 hover:text-gold-soft py-2.5 rounded-xl font-medium transition"
-              >
-                <Pencil className="w-4 h-4" />
-                Tahrirlash
-              </button>
-              <button
-                onClick={() => handleDelete(item)}
-                aria-label="O'chirish"
-                className="px-4 border border-red-400/40 text-red-300 hover:bg-red-500/10 rounded-xl transition"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              <div className="p-4 pt-0 flex gap-2">
+                <button
+                  onClick={() => setEditing(item)}
+                  className="flex-1 flex items-center justify-center gap-2 border border-line text-cream hover:border-gold/60 hover:text-gold-soft py-2.5 rounded-xl font-medium transition"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Tahrirlash
+                </button>
+                <button
+                  onClick={() => handleDelete(item)}
+                  aria-label="O'chirish"
+                  className="px-4 border border-red-400/40 text-red-300 hover:bg-red-500/10 rounded-xl transition"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
       </main>
 
       <CategoriesSheet open={catsOpen} onClose={() => setCatsOpen(false)} />
@@ -357,12 +397,7 @@ function Panel({ onLogout }) {
 
 export default function Admin() {
   return (
-    <AuthGate
-      role="admin"
-      title="Admin panel"
-      Icon={ShieldCheck}
-      credentials={ADMIN_LOGIN}
-    >
+    <AuthGate role="admin" title="Admin panel" Icon={ShieldCheck}>
       {(logout) => <Panel onLogout={logout} />}
     </AuthGate>
   )
